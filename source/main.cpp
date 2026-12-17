@@ -21,7 +21,7 @@ constexpr char default_window_title[] = "Vulkan Starter App";
 
 GLFWwindow* glfw_window;
 
-} // namespace
+}
 
 int main() {
 	int status = EXIT_SUCCESS;
@@ -76,6 +76,16 @@ int main() {
 		const double time = glfwGetTime();
 
 		glfwPollEvents();
+
+		int width = 0;
+		int height = 0;
+		glfwGetFramebufferSize(glfw_window, &width, &height);
+
+		if (width == 0 || height == 0) {
+			glfwWaitEvents();
+			continue;
+		}
+
 		ImGui_ImplGlfw_NewFrame();
 
 		ImGui::NewFrame();

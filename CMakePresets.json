@@ -36,7 +36,8 @@
 		{
 			"name": "mingw-debug",
 			"inherits": "debug",
-			"generator": "MinGW Makefiles"
+			"generator": "MinGW Makefiles",
+			"binaryDir": "${sourceDir}/build/${presetName}"
 		},
 		{
 			"name": "mingw-release",
