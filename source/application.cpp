@@ -3,6 +3,8 @@
 #include <imgui.h>
 #include <cstdint>
 #include <cstddef>
+#include <cmath>
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -15,15 +17,35 @@
 
 namespace application {
 
-struct TransformUniform {
+struct SceneUniform {
     glm::mat4 model;
     glm::mat4 view;
     glm::mat4 projection;
+    glm::vec4 cameraPosition;
+    glm::vec4 lightDirection;
+    glm::vec4 lightColorIntensity;
+    glm::vec4 ambientColorIntensity;
+    glm::vec4 albedo;
+    glm::vec4 specularColorShininess;
 };
 
-TransformUniform transforms{};
+SceneUniform transforms{};
 
 bool perspectiveProjection = true;
+float cameraPosition[3] = {3.2f, 2.2f, 5.2f};
+float cameraYaw = -121.6f;
+float cameraPitch = -19.0f;
+float cameraFov = 45.0f;
+float cameraOrthoSize = 3.5f;
+
+float lightDirection[3] = {-0.7f, -1.0f, -0.5f};
+float lightColor[3] = {1.0f, 0.94f, 0.82f};
+float lightIntensity = 1.8f;
+float ambientColor[3] = {0.30f, 0.38f, 0.55f};
+float ambientIntensity = 0.20f;
+float albedo[3] = {0.96f, 0.42f, 0.67f};
+float specularColor[3] = {1.0f, 0.95f, 0.88f};
+float shininess = 48.0f;
 
 VkBuffer uniformBuffer = VK_NULL_HANDLE;
 VmaAllocation uniformAllocation = VK_NULL_HANDLE;
@@ -39,31 +61,60 @@ VmaAllocation vertexAllocation = VK_NULL_HANDLE;
 
 struct Vertex {
     glm::vec3 pos;
-    glm::vec3 color;
+    glm::vec3 normal;
 };
 
-const Vertex vertices[8] = {
-    {{-1.0f, -0.5f, -0.75f}, {1.0f, 0.4f, 0.7f}},
-    {{ 1.0f, -0.5f, -0.75f}, {1.0f, 0.4f, 0.7f}},
-    {{ 1.0f,  0.5f, -0.75f}, {1.0f, 0.4f, 0.7f}},
-    {{-1.0f,  0.5f, -0.75f}, {1.0f, 0.4f, 0.7f}},
-    {{-1.0f, -0.5f,  0.75f}, {1.0f, 0.4f, 0.7f}},
-    {{ 1.0f, -0.5f,  0.75f}, {1.0f, 0.4f, 0.7f}},
-    {{ 1.0f,  0.5f,  0.75f}, {1.0f, 0.4f, 0.7f}},
-    {{-1.0f,  0.5f,  0.75f}, {1.0f, 0.4f, 0.7f}}
-};
+const std::array<glm::vec3, 8> corners = {{
+    {-1.0f, -0.5f, -0.75f}, {1.0f, -0.5f, -0.75f},
+    {1.0f, 0.5f, -0.75f}, {-1.0f, 0.5f, -0.75f},
+    {-1.0f, -0.5f, 0.75f}, {1.0f, -0.5f, 0.75f},
+    {1.0f, 0.5f, 0.75f}, {-1.0f, 0.5f, 0.75f}
+}};
 
-const uint16_t indices[] = {
-    0, 2, 1, 0, 3, 2,
-    4, 5, 6, 4, 6, 7,
-    0, 4, 7, 0, 7, 3,
-    1, 2, 6, 1, 6, 5,
-    0, 1, 5, 0, 5, 4,
-    3, 7, 6, 3, 6, 2
-};
+std::array<Vertex, 24> makeVertices() {
+    constexpr uint32_t faces[6][4] = {
+        {0, 3, 2, 1},
+        {4, 5, 6, 7},
+        {0, 4, 7, 3},
+        {1, 2, 6, 5},
+        {0, 1, 5, 4},
+        {3, 7, 6, 2}
+    };
+    std::array<Vertex, 24> result{};
+    for (size_t face = 0; face < 6; ++face) {
+        const glm::vec3 p0 = corners[faces[face][0]];
+        const glm::vec3 p1 = corners[faces[face][1]];
+        const glm::vec3 p2 = corners[faces[face][2]];
+        const glm::vec3 normal = glm::normalize(glm::cross(p1 - p0, p2 - p0));
+        for (size_t i = 0; i < 4; ++i) {
+            result[face * 4 + i] = {corners[faces[face][i]], normal};
+        }
+    }
+    return result;
+}
 
-std::vector<char> readFile(std::string filename) {
-    std::ifstream file(filename,std::ios::ate | std::ios::binary);
+const std::array<Vertex, 24> vertices = makeVertices();
+
+const std::array<uint16_t, 36> indices = [] {
+    std::array<uint16_t, 36> result{};
+    for (uint16_t f = 0; f < 6; ++f) {
+        const uint16_t v = static_cast<uint16_t>(f * 4);
+        const size_t i = static_cast<size_t>(f) * 6;
+        result[i + 0] = v;
+        result[i + 1] = v + 1;
+        result[i + 2] = v + 2;
+        result[i + 3] = v;
+        result[i + 4] = v + 2;
+        result[i + 5] = v + 3;
+    }
+    return result;
+}();
+
+std::vector<char> readFile(const std::string& filename) {
+    std::ifstream file(filename, std::ios::ate | std::ios::binary);
+    if (!file.is_open()) {
+        throw std::runtime_error("Cannot open shader file: " + filename);
+    }
 
     size_t fileSize = static_cast<size_t>(file.tellg());
 
@@ -90,6 +141,7 @@ VkShaderModule createShaderModule(const std::vector<char>& code,VkDevice device)
     return shaderModule;
 }
 
+
 void updateProjection(VkExtent2D extent) {
     if (extent.width == 0 || extent.height == 0) {
         throw std::runtime_error("Invalid swapchain extent");
@@ -98,10 +150,10 @@ void updateProjection(VkExtent2D extent) {
     const float aspect =float(extent.width) / float(extent.height);
 
     if (perspectiveProjection) {
-        transforms.projection = glm::perspectiveRH_ZO(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+        transforms.projection = glm::perspectiveRH_ZO(glm::radians(cameraFov), aspect, 0.1f, 100.0f);
     }
     else {
-        transforms.projection = glm::orthoRH_ZO(-1.7f * aspect,1.7f * aspect,-1.7f,1.7f,0.1f,100.0f);
+        transforms.projection = glm::orthoRH_ZO(-cameraOrthoSize * aspect,cameraOrthoSize * aspect,-cameraOrthoSize,cameraOrthoSize,0.1f,100.0f);
     }
 
     transforms.projection[1][1] *= -1.0f;
@@ -147,7 +199,7 @@ bool initialize() {
         vertexAttributes[1].binding = 0;
         vertexAttributes[1].location = 1;
         vertexAttributes[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-        vertexAttributes[1].offset = offsetof(Vertex, color);
+        vertexAttributes[1].offset = offsetof(Vertex, normal);
 
         VkPipelineVertexInputStateCreateInfo vertexInput{};
         vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -155,7 +207,6 @@ bool initialize() {
         vertexInput.pVertexBindingDescriptions = &vertexBinding;
         vertexInput.vertexAttributeDescriptionCount = 2;
         vertexInput.pVertexAttributeDescriptions = vertexAttributes;
-
         VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -208,7 +259,7 @@ bool initialize() {
         matrixBinding.binding = 0;
         matrixBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         matrixBinding.descriptorCount = 1;
-        matrixBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+        matrixBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
         VkDescriptorSetLayoutCreateInfo layoutInfo{};
         layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -271,7 +322,7 @@ bool initialize() {
                             &vertexBuffer, &vertexAllocation, nullptr) != VK_SUCCESS) {
             throw std::runtime_error("Failed to create vertex buffer");
         }
-        if (vmaCopyMemoryToAllocation(context.allocator, vertices, vertexAllocation,
+        if (vmaCopyMemoryToAllocation(context.allocator, vertices.data(), vertexAllocation,
                                       0, sizeof(vertices)) != VK_SUCCESS) {
             throw std::runtime_error("Failed to upload vertices");
         }
@@ -291,21 +342,18 @@ bool initialize() {
             throw std::runtime_error("Failed to create index buffer");
         }
 
-        if (vmaCopyMemoryToAllocation(context.allocator, indices, indexAllocation,
+        if (vmaCopyMemoryToAllocation(context.allocator, indices.data(), indexAllocation,
                                       0, sizeof(indices)) != VK_SUCCESS) {
             throw std::runtime_error("Failed to upload indices");
         }
 
         transforms.model = glm::mat4(1.0f);
-        transforms.view = glm::lookAtRH(
-            glm::vec3(3.0f, 2.0f, 4.0f),
-            glm::vec3(0.0f, 0.0f, 0.0f),
-            glm::vec3(0.0f, 1.0f, 0.0f));
+        transforms.view = glm::mat4(1.0f);
         updateProjection(context.swapchain_extent);
 
         VkBufferCreateInfo uniformBufferInfo{};
         uniformBufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        uniformBufferInfo.size = sizeof(TransformUniform);
+        uniformBufferInfo.size = sizeof(SceneUniform);
         uniformBufferInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         uniformBufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
@@ -350,7 +398,7 @@ bool initialize() {
         VkDescriptorBufferInfo bufferInfo{};
         bufferInfo.buffer = uniformBuffer;
         bufferInfo.offset = 0;
-        bufferInfo.range = sizeof(TransformUniform);
+        bufferInfo.range = sizeof(SceneUniform);
 
         VkWriteDescriptorSet descriptorWrite{};
         descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -407,11 +455,61 @@ void shutdown() {
 }
 
 void update([[maybe_unused]] double time) {
-    ImGui::Begin("Parallelepiped Controls");
+    ImGui::SetNextWindowSize(ImVec2(425, 490), ImGuiCond_FirstUseEver);
+    ImGui::Begin("Lab 2 - Camera and Lighting");
+    if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Checkbox("Perspective projection", &perspectiveProjection);
+        ImGui::DragFloat3("Camera position", cameraPosition, 0.05f, -20.0f, 20.0f, "%.2f");
+        ImGui::SliderFloat("Yaw (degrees)", &cameraYaw, -180.0f, 180.0f);
+        ImGui::SliderFloat("Pitch (degrees)", &cameraPitch, -89.0f, 89.0f);
+        if (perspectiveProjection) {
+            ImGui::SliderFloat("Field of view", &cameraFov, 20.0f, 100.0f, "%.0f deg");
+        } else {
+            ImGui::SliderFloat("Orthographic scale", &cameraOrthoSize, 1.0f, 12.0f);
+        }
+        if (ImGui::Button("Reset camera")) {
+            cameraPosition[0] = 3.2f; cameraPosition[1] = 2.2f; cameraPosition[2] = 5.2f;
+            cameraYaw = -121.6f; cameraPitch = -19.0f; cameraFov = 45.0f;
+            cameraOrthoSize = 3.5f;
+        }
+    }
 
-    ImGui::Checkbox("Perspective", &perspectiveProjection);
+    if (ImGui::CollapsingHeader("Directional light", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::SliderFloat3("Light direction", lightDirection, -1.0f, 1.0f, "%.2f");
+        ImGui::ColorEdit3("Light color", lightColor);
+        ImGui::SliderFloat("Light intensity", &lightIntensity, 0.0f, 5.0f);
+    }
+
+    if (ImGui::CollapsingHeader("Ambient light", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::ColorEdit3("Ambient color", ambientColor);
+        ImGui::SliderFloat("Ambient intensity", &ambientIntensity, 0.0f, 1.0f);
+    }
+
+    if (ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::ColorEdit3("Albedo", albedo);
+        ImGui::ColorEdit3("Specular color", specularColor);
+        ImGui::SliderFloat("Shininess", &shininess, 2.0f, 256.0f, "%.0f");
+    }
 
     ImGui::End();
+
+    const glm::vec3 eye(cameraPosition[0], cameraPosition[1], cameraPosition[2]);
+    const float yaw = glm::radians(cameraYaw);
+    const float pitch = glm::radians(cameraPitch);
+    const glm::vec3 forward = glm::normalize(glm::vec3(
+        std::cos(yaw) * std::cos(pitch),
+        std::sin(pitch),
+        std::sin(yaw) * std::cos(pitch)));
+    transforms.view = glm::lookAtRH(eye, eye + forward, glm::vec3(0, 1, 0));
+
+    transforms.cameraPosition = glm::vec4(eye, 1.0f);
+    glm::vec3 rayDirection(lightDirection[0], lightDirection[1], lightDirection[2]);
+    if (glm::dot(rayDirection, rayDirection) < 0.0001f) rayDirection = glm::vec3(0, -1, 0);
+    transforms.lightDirection = glm::vec4(glm::normalize(rayDirection), 0.0f);
+    transforms.lightColorIntensity = glm::vec4(lightColor[0], lightColor[1], lightColor[2], lightIntensity);
+    transforms.ambientColorIntensity = glm::vec4(ambientColor[0], ambientColor[1], ambientColor[2], ambientIntensity);
+    transforms.albedo = glm::vec4(albedo[0], albedo[1], albedo[2], 1.0f);
+    transforms.specularColorShininess = glm::vec4(specularColor[0], specularColor[1], specularColor[2], shininess);
 }
 
 void render(const graphics::internal::FrameData& fd) {
@@ -468,12 +566,12 @@ void render(const graphics::internal::FrameData& fd) {
     const VkDeviceSize vertexOffset = 0;
     vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &vertexBuffer, &vertexOffset);
     vkCmdBindIndexBuffer(fd.command_buffer, indexBuffer, 0, VK_INDEX_TYPE_UINT16);
-    vkCmdDrawIndexed(fd.command_buffer,static_cast<uint32_t>(sizeof(indices) / sizeof(indices[0])),1, 0, 0, 0);
+    vkCmdDrawIndexed(fd.command_buffer,static_cast<uint32_t>(indices.size()),1, 0, 0, 0);
 
     vkCmdEndRenderPass(fd.command_buffer);
     if (vkEndCommandBuffer(fd.command_buffer) != VK_SUCCESS) {
-    throw std::runtime_error("Failed to end command buffer");
-}
+        throw std::runtime_error("Failed to end command buffer");
+    }
 }
 
 }

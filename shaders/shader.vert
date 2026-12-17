@@ -1,16 +1,26 @@
 #version 450
 
 layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inColor;
-layout(location = 0) out vec3 fragColor;
+layout(location = 1) in vec3 inNormal;
 
-layout(set = 0, binding = 0) uniform Transform {
+layout(location = 0) out vec3 fragWorldPosition;
+layout(location = 1) out vec3 fragWorldNormal;
+
+layout(set = 0, binding = 0, std140) uniform Scene {
     mat4 model;
     mat4 view;
     mat4 projection;
-} transform;
+    vec4 cameraPosition;
+    vec4 lightDirection;
+    vec4 lightColorIntensity;
+    vec4 ambientColorIntensity;
+    vec4 albedo;
+    vec4 specularColorShininess;
+} scene;
 
 void main() {
-    gl_Position = transform.projection * transform.view * transform.model * vec4(inPosition, 1.0);
-    fragColor = inColor;
+    vec4 worldPosition = scene.model * vec4(inPosition, 1.0);
+    fragWorldPosition = worldPosition.xyz;
+    fragWorldNormal = normalize(mat3(transpose(inverse(scene.model))) * inNormal);
+    gl_Position = scene.projection * scene.view * worldPosition;
 }
