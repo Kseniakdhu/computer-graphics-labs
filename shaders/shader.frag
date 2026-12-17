@@ -2,6 +2,7 @@
 
 layout(location = 0) in vec3 fragWorldPosition;
 layout(location = 1) in vec3 fragWorldNormal;
+layout(location = 2) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
 
 layout(set = 0, binding = 0, std140) uniform Scene {
@@ -13,11 +14,21 @@ layout(set = 0, binding = 0, std140) uniform Scene {
     vec4 lightColorIntensity;
     vec4 ambientColorIntensity;
     vec4 albedo;
+    vec4 atlasRegion;
+    vec4 uvRepeat;
     vec4 specularColorShininess;
+    vec4 textureOptions;
 } scene;
 
+layout(set = 0, binding = 1) uniform sampler2D albedoTexture;
+
 void main() {
+    vec2 tiledUV = fract(fragUV * scene.uvRepeat.xy);
+    vec2 atlasUV = scene.atlasRegion.xy + tiledUV * scene.atlasRegion.zw;
     vec3 albedo = scene.albedo.rgb;
+    if (scene.textureOptions.x > 0.5) {
+        albedo *= texture(albedoTexture, atlasUV).rgb;
+    }
     vec3 N = normalize(fragWorldNormal);
     vec3 L = normalize(-scene.lightDirection.xyz);
     vec3 V = normalize(scene.cameraPosition.xyz - fragWorldPosition);
