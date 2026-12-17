@@ -12,6 +12,7 @@ layout(set = 0, binding = 0, std140) uniform Scene {
     mat4 model;
     mat4 view;
     mat4 projection;
+    mat4 lightViewProjection;
     vec4 cameraPosition;
     vec4 lightDirection;
     vec4 lightColorIntensity;
@@ -20,7 +21,7 @@ layout(set = 0, binding = 0, std140) uniform Scene {
     vec4 atlasRegion;
     vec4 uvRepeat;
     vec4 specularColorShininess;
-    vec4 textureOptions;
+    vec4 shadowParameters;
 } scene;
 
 void main() {
